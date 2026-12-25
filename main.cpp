@@ -14,6 +14,9 @@ void adjustGOPSize(int count, int &lastIDRPosition, int &maxGOPsize)
   }
 }
 
+// frames an MPEG-2 stream shows: the coded ones plus half a frame for each repeat_first_field flag
+static double shownMPEG2Frames = 0;
+
 void checkMPEG2FrameType(const int idx, const int basePatternSize, const int yIndex, const QByteArray &buffer, double &count)
 {
   // get 1st byte after base pattern
@@ -25,12 +28,16 @@ void checkMPEG2FrameType(const int idx, const int basePatternSize, const int yIn
   if (bits[1]) { // ends with 1X
     if (bits[0]) { // ends with 11
       count += 1; // whole frame
+      // next byte: top_field_first, ..., repeat_first_field (0x02), chroma_420_type
+      shownMPEG2Frames += (buffer[yIndex + 1] & 0x02) ? 1.5 : 1;
     } else { // endsWith 10
       count += 0.5; // 10 bottom field
+      shownMPEG2Frames += 0.5;
     }
     // ends with 0X
   } else if (bits[0]) { // ends with 01
     count += 0.5; // top field
+    shownMPEG2Frames += 0.5;
   }
 }
 
@@ -50,6 +57,7 @@ int framecountOfRawMPEG2(const QString &fileName, const bool noprogress)
   basePattern[3] = char(0xB5);
   int basePatternSize = basePattern.size();
   int patternSize = basePatternSize + 2;  // +2, because three bytes after pattern are interesting
+  shownMPEG2Frames = 0;
 
   double count = 0;
   int idx, yIndex, datasize;
@@ -75,7 +83,7 @@ int framecountOfRawMPEG2(const QString &fileName, const bool noprogress)
     idx = buffer.indexOf(basePattern); // find basePattern
     while (idx != -1) {
       yIndex = idx + patternSize;
-      if (datasize < yIndex) {  // to short for complete pattern -> finished
+      if (buffer.size() < yIndex + 2) {  // to short for complete pattern and the flag byte behind it -> finished
         break;
       }
       checkMPEG2FrameType(idx, basePatternSize, yIndex, buffer, count);
@@ -431,6 +439,10 @@ int main(int argc, char *argv[])
     }
   }
   int count = analyse(QString::fromLocal8Bit(argv[1]), list, noprogress);
+  // only with repeat flags, and ahead of the frame count: readers take the last number
+  if (int(shownMPEG2Frames) > count) {
+    cerr << "shown frames: " << int(shownMPEG2Frames) << endl;
+  }
   cerr << "framecount: " << count;
   return 0;
 }
